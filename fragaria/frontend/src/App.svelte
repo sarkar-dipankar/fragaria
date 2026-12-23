@@ -6,6 +6,9 @@
 	let answer = '';
 	let loading = false;
 	let error = '';
+	// Optional API token (needed when the server sets FRAGARIA_API_TOKEN); kept for this tab only
+	let apiToken = sessionStorage.getItem('fragariaApiToken') || '';
+	$: sessionStorage.setItem('fragariaApiToken', apiToken);
   
 	async function handleSubmit() {
 	  loading = true;
@@ -15,6 +18,7 @@
 		  method: 'POST',
 		  headers: {
 			'Content-Type': 'application/json',
+			...(apiToken ? { 'Authorization': `Bearer ${apiToken}` } : {}),
 		  },
 		  body: JSON.stringify({
 			model: 'faragia-dev',
@@ -24,6 +28,10 @@
 		  }),
 		});
 		
+		if (response.status === 401) {
+		  error = 'This server needs an API token. Enter it above.';
+		  return;
+		}
 		if (!response.ok) {
 		  throw new Error('API request failed');
 		}
@@ -52,6 +60,8 @@
 	<form on:submit|preventDefault={handleSubmit}>
 	  <label for="question">Enter your question:</label>
 	  <textarea id="question" bind:value={question} rows="4" cols="50"></textarea>
+	  <label for="api-token">API token (if required):</label>
+	  <input id="api-token" type="password" autocomplete="off" bind:value={apiToken} />
 	  <button type="submit" disabled={loading}>Submit</button>
 	</form>
   

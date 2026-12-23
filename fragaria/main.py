@@ -6,7 +6,10 @@ import random
 import json
 import time
 from typing import List, Dict, Optional, Any
-from fastapi import FastAPI, HTTPException, BackgroundTasks
+import ipaddress
+import secrets
+from fastapi import FastAPI, HTTPException, BackgroundTasks, Depends
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.openapi.utils import get_openapi
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -44,14 +47,69 @@ app = FastAPI(
     version="1.0.0",
 )
 
-# Enable CORS
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+def _server_config() -> Dict[str, Any]:
+    try:
+        return (config or {}).get("server", {}) or {}
+    except NameError:
+        return {}
+
+
+def get_api_token() -> Optional[str]:
+    """API token from FRAGARIA_API_TOKEN or server.api_token in config.yaml."""
+    token = os.environ.get("FRAGARIA_API_TOKEN") or _server_config().get("api_token")
+    return str(token) if token else None
+
+
+def get_cors_origins() -> List[str]:
+    """Allowed browser origins from FRAGARIA_CORS_ORIGINS (comma-separated) or
+    server.cors_origins in config.yaml. Wildcards are ignored."""
+    raw = os.environ.get("FRAGARIA_CORS_ORIGINS")
+    if raw is not None:
+        origins = raw.split(",")
+    else:
+        origins = _server_config().get("cors_origins") or []
+    cleaned = [str(o).strip() for o in origins if str(o).strip()]
+    if "*" in cleaned:
+        print("Warning: '*' in CORS origins is ignored; list the allowed origins explicitly.")
+    return [o for o in cleaned if o != "*"]
+
+
+def is_loopback_host(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host.strip("[]")).is_loopback
+    except ValueError:
+        return False
+
+
+_bearer = HTTPBearer(auto_error=False)
+
+
+def require_api_token(credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer)) -> None:
+    """Check the bearer token when an API token is configured."""
+    token = get_api_token()
+    if not token:
+        return
+    provided = credentials.credentials if credentials else ""
+    if not secrets.compare_digest(provided.encode(), token.encode()):
+        raise HTTPException(
+            status_code=401,
+            detail="Missing or invalid API token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+
+# CORS: only explicitly listed origins, no credentials (the API uses bearer tokens)
+_cors_origins = get_cors_origins()
+if _cors_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_cors_origins,
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
 
 class ChatCompletionRequest(BaseModel):
     model: str
@@ -75,7 +133,12 @@ class ChatCompletionResponse(BaseModel):
     choices: List[Dict[str, Any]]
     usage: Dict[str, int]
 
-@app.post("/v1/chat/completions", response_model=ChatCompletionResponse, tags=["chat"])
+@app.post(
+    "/v1/chat/completions",
+    response_model=ChatCompletionResponse,
+    tags=["chat"],
+    dependencies=[Depends(require_api_token)],
+)
 async def chat_completions(request: ChatCompletionRequest, background_tasks: BackgroundTasks):
     """
     Perform a chat completion using the Chain of Thought reasoning process.
@@ -170,11 +233,27 @@ def run_server(host: str = None, port: int = None):
     
     # Use config values if not provided
     if host is None:
-        host = config["server"]["host"]
+        host = os.environ.get("FRAGARIA_HOST") or _server_config().get("host", "127.0.0.1")
     if port is None:
-        port = config["server"]["port"]
-        
+        port = _server_config().get("port", 8000)
+
+    check_bind_allowed(host)
     uvicorn.run(app, host=host, port=port)
+
+
+def check_bind_allowed(host: str) -> None:
+    """Refuse to listen beyond loopback without an API token, unless
+    FRAGARIA_INSECURE_NO_AUTH=1 is set."""
+    if is_loopback_host(host) or get_api_token():
+        return
+    if os.environ.get("FRAGARIA_INSECURE_NO_AUTH") == "1":
+        print(f"Warning: listening on {host} without an API token (FRAGARIA_INSECURE_NO_AUTH=1).")
+        return
+    raise SystemExit(
+        f"Refusing to listen on {host} without an API token. Set FRAGARIA_API_TOKEN "
+        "(or server.api_token in config.yaml), bind to 127.0.0.1, or set "
+        "FRAGARIA_INSECURE_NO_AUTH=1 to override."
+    )
 
 if __name__ == "__main__":
     run_server()

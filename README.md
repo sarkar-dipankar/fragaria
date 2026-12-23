@@ -29,7 +29,7 @@ Fragaria is a powerful and flexible Chain of Thought (CoT) reasoning library tha
 - **Adaptive Learning**: Enhance performance over time through a SQLite-based scoring system integrated with RL techniques.
 - **Configurable**: Easy-to-update YAML configuration file for flexible setup of both LLM and RL parameters.
 - **OpenAPI Documentation**: Comprehensive API documentation with Swagger UI and ReDoc.
-- **CORS Support**: Built-in Cross-Origin Resource Sharing for easy integration with web applications.
+- **CORS Support**: Configurable Cross-Origin Resource Sharing allowlist for integration with web applications.
 - **CLI Tools**: Command-line interface for easy testing and integration.
 - **Python Library**: Usable as a Python library in your own projects.
 
@@ -137,6 +137,12 @@ python -m fragaria.main
 The API will be available at `http://localhost:8000` (or the host/port specified in your config).
 
 You can now send POST requests to `http://localhost:8000/v1/chat/completions` to use the Chain of Thought reasoning capabilities.
+
+#### Access control
+
+- The server binds to `127.0.0.1` by default (`server.host` in `config.yaml`, or `FRAGARIA_HOST`).
+- Set `FRAGARIA_API_TOKEN` (or `server.api_token`) to require `Authorization: Bearer <token>` on `/v1/chat/completions`. A token is required to listen on a non-loopback address such as `0.0.0.0`; `FRAGARIA_INSECURE_NO_AUTH=1` overrides this check.
+- Cross-origin browser access is off unless origins are listed in `FRAGARIA_CORS_ORIGINS` (comma-separated) or `server.cors_origins`. Wildcards are ignored and credentials are not allowed.
 
 ## API Documentation
 

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Optional API token (`FRAGARIA_API_TOKEN` or `server.api_token`) for `/v1/chat/completions`; required when listening on a non-loopback address unless `FRAGARIA_INSECURE_NO_AUTH=1`. The web UI has a field for it.
+- CORS uses an explicit origin allowlist (`FRAGARIA_CORS_ORIGINS` / `server.cors_origins`) without credentials, replacing the previous allow-all setting.
+- Default `server.host` is now `127.0.0.1`.
+
 ## [0.1.2] - 2025-08-28
 
 ### Changed
