@@ -26,7 +26,9 @@ def _parse_score(value: Any) -> Optional[float]:
     if not match:
         return None
     score, scale = float(match[1]), float(match[2] or 10)
-    return score * 10 / scale if scale else None
+    if score > scale or not scale:
+        return None
+    return score * 10 / scale
 
 def _find_method(method: str, names: Dict[str, Any]) -> Optional[str]:
     """Find the key a model used for a method, ignoring case if there is no exact match"""
@@ -234,13 +236,12 @@ class FragariaCore:
     
     def _select_best_result(self, results: Dict[str, str], scores: Dict[str, Any]) -> str:
         """Return the result of the best scored method, or the first result if it has none"""
-        parsed = {method: _parse_score(score) for method, score in scores.items()}
-        usable = {method: score for method, score in parsed.items() if score is not None}
-        best = _find_method(max(usable, key=usable.get), results) if usable else None
-        if best is None:
-            logger.warning("No result matches the best scored method, using the first result")
+        found = {method: self._score_for(method, scores) for method in results}
+        usable = {method: score for method, score in found.items() if score is not None}
+        if not usable:
+            logger.warning("No result has a usable score, using the first result")
             return next(iter(results.values()))
-        return results[best]
+        return results[max(usable, key=usable.get)]
     
     async def update_cot_scores(self, problem_type: str, paths: List[Dict[str, any]], scores: Dict[str, float]):
         """Update the scores for chain of thought paths in the database"""

@@ -127,6 +127,15 @@ def _run_with_evaluation(core, monkeypatch, scores, results=None):
     ({"Method A": "9", "Method B": "10"}, "answer B", {"Method A": 9, "Method B": 10}),
     ({"Method A": "good", "Method B": None}, "answer A", {}),
     ({"Method A": "3/0", "Method B": 4}, "answer B", {"Method B": 4}),
+    # An exact name wins over one that differs in case.
+    (
+        {"Method A": 4, "method a": 10, "Method B": 8},
+        "answer B",
+        {"Method A": 4, "Method B": 8},
+    ),
+    # A score off the 0 to 10 scale is no score.
+    ({"Method A": "12/10", "Method B": 8}, "answer B", {"Method B": 8}),
+    ({"Method A": 12, "Method B": 8}, "answer B", {"Method B": 8}),
     ([7, 8], "answer A", {}),
 ])
 def test_reasoning_accepts_mismatched_or_malformed_scores(
@@ -144,11 +153,15 @@ def test_reasoning_falls_back_to_the_first_result_when_the_best_has_none(core, m
     assert stored == {"Method A": 5, "Method B": 9}
 
 
-def test_unscored_path_logs_a_warning_and_keeps_its_stored_average(core, caplog):
+@pytest.mark.parametrize("scores", [
+    {"method b": "8/10"},
+    {"Method A": "12/10", "Method B": 8},
+])
+def test_unscored_path_logs_a_warning_and_keeps_its_stored_average(core, caplog, scores):
     with sqlite3.connect(core._get_db_path()) as connection:
         connection.execute("INSERT INTO cot_paths VALUES ('test problem', 'Method A', 7.0, 2)")
     paths = [{"method": "Method A"}, {"method": "Method B"}]
-    asyncio.run(core.update_cot_scores("test problem", paths, {"method b": "8/10"}))
+    asyncio.run(core.update_cot_scores("test problem", paths, scores))
     with sqlite3.connect(core._get_db_path()) as connection:
         rows = connection.execute("SELECT method, score, uses FROM cot_paths").fetchall()
     assert sorted(rows) == [("Method A", 7.0, 2), ("Method B", 8.0, 1)]
