@@ -27,6 +27,26 @@ def core(tmp_path):
     instance.client.close()
 
 
+@pytest.mark.parametrize(
+    "scores, expected",
+    [
+        ([(8.0, 20), (5.0, 2)], "A"),
+        ([(8.0, 20), (8.0, 2)], "B"),
+        ([(8.0, 1), (0.0, 0)], "B"),
+    ],
+)
+def test_select_cot_paths_balances_stored_averages_and_exploration(core, scores, expected):
+    with sqlite3.connect(core._get_db_path()) as connection:
+        connection.executemany(
+            "INSERT INTO cot_paths VALUES (?, ?, ?, ?)",
+            [("test problem", method, score, uses)
+             for method, (score, uses) in zip(("A", "B"), scores)],
+        )
+
+    best, = core.select_cot_paths("test problem", n=1)
+    assert best["method"] == expected
+
+
 @pytest.mark.parametrize("stored_count", [0, 1, 3])
 @pytest.mark.parametrize("generated_count", [3, 5])
 def test_reasoning_runs_three_paths_and_generates_only_missing_slots(

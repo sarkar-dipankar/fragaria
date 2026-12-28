@@ -237,15 +237,16 @@ class FragariaCore:
         
         total_uses = sum(data["uses"] for data in type_scores.values())
         
-        # Calculate UCB scores
+        # Keep an exploration bonus after the first use, when log(1) is zero.
+        log_uses = math.log(max(2, total_uses))
         ucb_scores = {}
         for method, data in type_scores.items():
             if data["uses"] == 0:
                 ucb_scores[method] = float('inf')  # Ensure new methods are tried
             else:
-                average_score = data["score"] / data["uses"]
-                exploration_term = math.sqrt(2 * math.log(total_uses) / data["uses"])
-                ucb_scores[method] = average_score + exploration_term
+                # update_cot_scores already stores the running average.
+                exploration_term = math.sqrt(2 * log_uses / data["uses"])
+                ucb_scores[method] = data["score"] + exploration_term
         
         # Select top n paths based on UCB scores
         sorted_paths = sorted(ucb_scores.items(), key=lambda x: x[1], reverse=True)
