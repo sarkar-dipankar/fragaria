@@ -136,6 +136,8 @@ def _run_with_evaluation(core, monkeypatch, scores, results=None):
     # A score off the 0 to 10 scale is no score.
     ({"Method A": "12/10", "Method B": 8}, "answer B", {"Method B": 8}),
     ({"Method A": 12, "Method B": 8}, "answer B", {"Method B": 8}),
+    # The best scored method has no result, so the first one is used.
+    ({"Method A": 4, "Method B": 8, "Method C": 9}, "answer A", {"Method A": 4, "Method B": 8}),
     ([7, 8], "answer A", {}),
 ])
 def test_reasoning_accepts_mismatched_or_malformed_scores(

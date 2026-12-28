@@ -236,12 +236,20 @@ class FragariaCore:
     
     def _select_best_result(self, results: Dict[str, str], scores: Dict[str, Any]) -> str:
         """Return the result of the best scored method, or the first result if it has none"""
-        found = {method: self._score_for(method, scores) for method in results}
-        usable = {method: score for method, score in found.items() if score is not None}
-        if not usable:
-            logger.warning("No result has a usable score, using the first result")
+        usable = {}
+        for name, value in scores.items():
+            score = _parse_score(value)
+            method = _find_method(name, results)
+            # "method a" is no score of its own next to an exact "Method A"
+            is_shadowed = method is not None and _find_method(method, scores) != name
+            if score is not None and not is_shadowed:
+                usable[name] = score
+        best = max(usable, key=usable.get, default=None)
+        method = None if best is None else _find_method(best, results)
+        if method is None:
+            logger.warning("No result for the best scored method %r, using the first result", best)
             return next(iter(results.values()))
-        return results[max(usable, key=usable.get)]
+        return results[method]
     
     async def update_cot_scores(self, problem_type: str, paths: List[Dict[str, any]], scores: Dict[str, float]):
         """Update the scores for chain of thought paths in the database"""
