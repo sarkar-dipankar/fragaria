@@ -6,12 +6,34 @@ import aiohttp
 import openai
 from typing import List, Dict, Optional, Any
 import json
+import logging
+import re
 from collections import defaultdict
 import random
 import sqlite3
 import time
 import yaml
 import math
+
+logger = logging.getLogger(__name__)
+
+# A score such as 8, "7.5" or "8/10"
+_SCORE_PATTERN = re.compile(r"\s*(\d+(?:\.\d+)?)\s*(?:/\s*(\d+(?:\.\d+)?)\s*)?")
+
+def _parse_score(value: Any) -> Optional[float]:
+    """Read an evaluator score on the 0 to 10 scale, or None if it isn't one"""
+    match = _SCORE_PATTERN.fullmatch(str(value))
+    if not match:
+        return None
+    score, scale = float(match[1]), float(match[2] or 10)
+    return score * 10 / scale if scale else None
+
+def _find_method(method: str, names: Dict[str, Any]) -> Optional[str]:
+    """Find the key a model used for a method, ignoring case if there is no exact match"""
+    if method in names:
+        return method
+    folded = method.strip().casefold()
+    return next((name for name in names if name.strip().casefold() == folded), None)
 
 # Load configuration
 def load_config(config_path: str = None) -> Dict[str, Any]:
@@ -204,6 +226,22 @@ class FragariaCore:
         scores = json.loads(scores)
         return scores
     
+    @staticmethod
+    def _score_for(method: str, scores: Dict[str, Any]) -> Optional[float]:
+        """Look up a method's score in the evaluator's output"""
+        name = _find_method(method, scores)
+        return None if name is None else _parse_score(scores[name])
+    
+    def _select_best_result(self, results: Dict[str, str], scores: Dict[str, Any]) -> str:
+        """Return the result of the best scored method, or the first result if it has none"""
+        parsed = {method: _parse_score(score) for method, score in scores.items()}
+        usable = {method: score for method, score in parsed.items() if score is not None}
+        best = _find_method(max(usable, key=usable.get), results) if usable else None
+        if best is None:
+            logger.warning("No result matches the best scored method, using the first result")
+            return next(iter(results.values()))
+        return results[best]
+    
     async def update_cot_scores(self, problem_type: str, paths: List[Dict[str, any]], scores: Dict[str, float]):
         """Update the scores for chain of thought paths in the database"""
         db_path = self._get_db_path()
@@ -211,18 +249,22 @@ class FragariaCore:
         c = conn.cursor()
         for path in paths:
             method = path['method']
+            score = self._score_for(method, scores)
+            if score is None:
+                logger.warning("No usable score for method %r, leaving it out", method)
+                continue
             c.execute("SELECT score, uses FROM cot_paths WHERE problem_type = ? AND method = ?", (problem_type, method))
             result = c.fetchone()
             if result:
                 current_score, current_uses = result
-                new_score = (current_score * current_uses + float(scores[method])) / (current_uses + 1)
+                new_score = (current_score * current_uses + score) / (current_uses + 1)
                 new_uses = current_uses + 1
                 c.execute("UPDATE cot_paths SET score = ?, uses = ? WHERE problem_type = ? AND method = ?",
                           (new_score, new_uses, problem_type, method))
             else:
                 # For new paths, insert with the initial score
                 c.execute("INSERT INTO cot_paths (problem_type, method, score, uses) VALUES (?, ?, ?, ?)",
-                          (problem_type, method, float(scores[method]), 1))
+                          (problem_type, method, score, 1))
         conn.commit()
         conn.close()
     
@@ -295,12 +337,15 @@ class FragariaCore:
             
         final_result = await self.combine_results(results, problem_type, system_prompt)
         scores = await self.evaluate_result(text, final_result, problem_type, system_prompt)
-        highest_score_method = max(scores, key=scores.get)
+        if not isinstance(scores, dict):
+            logger.warning("The evaluator didn't return a score per method, ignoring its scores")
+            scores = {}
+        best_result = self._select_best_result(final_result["results"], scores)
         
         await self.update_cot_scores(problem_type, cot_paths, scores)
         
         return {
-            "result": final_result["results"][highest_score_method],
+            "result": best_result,
             "all_results": final_result["results"],
             "scores": scores,
             "problem_type": problem_type

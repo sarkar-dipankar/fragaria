@@ -91,3 +91,66 @@ def test_reasoning_runs_three_paths_and_generates_only_missing_slots(
     assert dict(rows) == {
         method: 2 if method.startswith("stored-") else 1 for method in ran
     }
+
+
+def _run_with_evaluation(core, monkeypatch, scores, results=None):
+    """Reason over new methods A and B with the given evaluator output."""
+    replies = {
+        "classify": {"problem_type": "test problem"},
+        "generate": {"approaches": [{"method": "Method A"}, {"method": "Method B"}]},
+        "combine": {"results": results or {"Method A": "answer A", "Method B": "answer B"}},
+        "evaluate": scores,
+    }
+
+    async def fake_api(model, system_prompt, user_prompt):
+        return json.dumps(replies[model])
+
+    async def fake_run(session, text, path, problem_type, system_prompt):
+        return {"method": path, "result": "test answer"}
+
+    monkeypatch.setattr(core, "call_openai_api", fake_api)
+    monkeypatch.setattr(core, "run_cot_path", fake_run)
+    result = asyncio.run(core.parallel_cot_reasoning("test input"))
+    with sqlite3.connect(core._get_db_path()) as connection:
+        stored = dict(connection.execute("SELECT method, score FROM cot_paths").fetchall())
+    return result["result"], stored
+
+
+@pytest.mark.parametrize("scores, answer, stored", [
+    # A method the evaluator dropped or renamed keeps no score.
+    ({"Method A": 6}, "answer A", {"Method A": 6}),
+    ({"Method A": 6, "Second method": 9}, "answer A", {"Method A": 6}),
+    ({"method a": 6, "METHOD B ": 8}, "answer B", {"Method A": 6, "Method B": 8}),
+    ({"Method A": "8/10", "Method B": "7.5"}, "answer A", {"Method A": 8, "Method B": 7.5}),
+    ({"Method A": "90/100", "Method B": "8/10"}, "answer A", {"Method A": 9, "Method B": 8}),
+    # Text scores compare as numbers.
+    ({"Method A": "9", "Method B": "10"}, "answer B", {"Method A": 9, "Method B": 10}),
+    ({"Method A": "good", "Method B": None}, "answer A", {}),
+    ({"Method A": "3/0", "Method B": 4}, "answer B", {"Method B": 4}),
+    ([7, 8], "answer A", {}),
+])
+def test_reasoning_accepts_mismatched_or_malformed_scores(
+    core, monkeypatch, scores, answer, stored
+):
+    assert _run_with_evaluation(core, monkeypatch, scores) == (answer, stored)
+
+
+def test_reasoning_falls_back_to_the_first_result_when_the_best_has_none(core, monkeypatch):
+    results = {"Renamed A": "answer A", "Renamed B": "answer B"}
+    answer, stored = _run_with_evaluation(
+        core, monkeypatch, {"Method A": 5, "Method B": 9}, results
+    )
+    assert answer == "answer A"
+    assert stored == {"Method A": 5, "Method B": 9}
+
+
+def test_unscored_path_logs_a_warning_and_keeps_its_stored_average(core, caplog):
+    with sqlite3.connect(core._get_db_path()) as connection:
+        connection.execute("INSERT INTO cot_paths VALUES ('test problem', 'Method A', 7.0, 2)")
+    paths = [{"method": "Method A"}, {"method": "Method B"}]
+    asyncio.run(core.update_cot_scores("test problem", paths, {"method b": "8/10"}))
+    with sqlite3.connect(core._get_db_path()) as connection:
+        rows = connection.execute("SELECT method, score, uses FROM cot_paths").fetchall()
+    assert sorted(rows) == [("Method A", 7.0, 2), ("Method B", 8.0, 1)]
+    assert "Method A" in caplog.text
+    assert "Method B" not in caplog.text
