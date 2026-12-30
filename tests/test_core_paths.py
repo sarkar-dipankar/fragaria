@@ -1,30 +1,38 @@
 import asyncio
 import json
 import sqlite3
+from contextlib import closing
 from unittest.mock import AsyncMock
 
 import pytest
-import yaml
-
-from fragaria import FragariaCore
 
 
-@pytest.fixture
-def core(tmp_path):
-    config = {
-        "llm_provider": "openai",
-        "openai_api_key": "test",
-        "model_config": {"openai": {
-            name: name for name in
-            ("classify", "generate", "analyze", "combine", "evaluate", "adapt")
-        }},
-        "database": {"path": str(tmp_path / "paths.db")},
-    }
-    path = tmp_path / "config.yaml"
-    path.write_text(yaml.safe_dump(config))
-    instance = FragariaCore(str(path))
-    yield instance
-    instance.client.close()
+def test_init_db_creates_cot_paths(core):
+    with closing(sqlite3.connect(core.config["database"]["path"])) as connection:
+        table = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'cot_paths'"
+        ).fetchone()
+    assert table == ("cot_paths",)
+
+
+def test_update_cot_scores_inserts_then_averages(core):
+    paths = [{"method": "decompose"}]
+    query = "SELECT problem_type, method, score, uses FROM cot_paths"
+    with closing(sqlite3.connect(core.config["database"]["path"])) as connection:
+        asyncio.run(core.update_cot_scores("math", paths, {"decompose": 4.0}))
+        assert connection.execute(query).fetchall() == [("math", "decompose", 4.0, 1)]
+
+        asyncio.run(core.update_cot_scores("math", paths, {"decompose": 9.0}))
+        assert connection.execute(query).fetchall() == [("math", "decompose", 6.5, 2)]
+
+
+def test_select_cot_paths_returns_three_placeholders_on_empty_db(core):
+    paths = core.select_cot_paths("math")
+    assert len(paths) == 3
+    for path in paths:
+        assert path["method"].startswith("New exploratory path ")
+        assert path["score"] == 0
+        assert path["uses"] == 0
 
 
 @pytest.mark.parametrize("stored_count", [0, 1, 3])
