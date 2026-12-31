@@ -66,6 +66,8 @@ poetry install
    - Adjust the model names if necessary
    - Modify the database path and server settings if needed
 
+Fragaria looks for configuration in this order: an explicit `config_path` argument, the `FRAGARIA_CONFIG` environment variable, `./config.yaml` in the current directory, then the packaged default. If `config_path` or `FRAGARIA_CONFIG` points to a missing file, loading fails instead of falling back to another file.
+
 **Important**: You must update the configuration file with your actual API keys for the LLM provider you want to use. The default values are placeholders and will not work.
 
 ## Usage
