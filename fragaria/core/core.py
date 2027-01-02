@@ -15,24 +15,34 @@ import math
 
 # Load configuration
 def load_config(config_path: str = None) -> Dict[str, Any]:
-    """Load configuration from YAML file"""
-    if config_path is None:
-        # Try to load from package directory first, then from current working directory
-        package_config = os.path.join(os.path.dirname(__file__), "config.yaml")
-        cwd_config = os.path.join(os.getcwd(), "config.yaml")
-        
-        # Prefer package config if it exists, otherwise use cwd config
-        if os.path.exists(package_config):
-            config_path = package_config
-        elif os.path.exists(cwd_config):
-            config_path = cwd_config
+    """Load configuration from YAML file.
+
+    Search order: explicit config_path, FRAGARIA_CONFIG, ./config.yaml,
+    then the packaged default. An explicit path or FRAGARIA_CONFIG value
+    that does not exist is an error; later locations are not used.
+    """
+    if config_path is not None:
+        tried_paths = [config_path]
+    else:
+        env_config = os.environ.get("FRAGARIA_CONFIG")
+        if env_config:
+            # Treat a set FRAGARIA_CONFIG like an explicit path.
+            tried_paths = [env_config]
+            config_path = env_config
         else:
-            config_path = package_config  # Default to package path for error message
-            
+            cwd_config = os.path.join(os.getcwd(), "config.yaml")
+            package_config = os.path.join(os.path.dirname(__file__), "config.yaml")
+            tried_paths = [cwd_config, package_config]
+            if os.path.isfile(cwd_config):
+                config_path = cwd_config
+            else:
+                config_path = package_config
+
     if not os.path.exists(config_path):
-        raise FileNotFoundError(f"Configuration file not found at {config_path}. "
+        tried = ", ".join(str(path) for path in tried_paths)
+        raise FileNotFoundError(f"Configuration file not found. Tried: {tried}. "
                                 "Please create a config.yaml file with your API keys.")
-    
+
     with open(config_path, "r") as config_file:
         return yaml.safe_load(config_file)
 
