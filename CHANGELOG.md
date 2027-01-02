@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The chat endpoint accepts `fragaria-dev`, lists models at `/v1/models`, and returns the answer text in `message.content` (#11).
 - `fragaria.__version__` matches the published version; removed the stale in-package `setup.py` (#12).
 - A new problem type now runs 3 reasoning paths instead of 9 (#7).
+- Mismatched method names or malformed scores from the evaluator no longer crash a run (#9).
 
 ## [0.1.2] - 2025-08-28
 
